@@ -32,7 +32,7 @@ START = NOW + 5 * 3600                                                          
 C1 = START + 3 * 3600                                                            # Kalshi's expected end of the game
 T = "KXNBAPTSPROT-26NOV25LALBOS-LJAMES-25"
 T2 = "KXNBAPTSPROT-26NOV25NYKMIA-JBRUNSON-30"                                     # game starts in 20 min: too late to join
-T3 = "KXNBAPTSPROT-26NOV25DENPHX-NJOKIC-30"                                       # no ESPN game found: left alone
+T3 = "KXNBAPTSPROT-26NOV25DENPHX-NJOKIC-30"                                       # no ESPN game: start estimated, but no book here
 
 
 class Resp:
@@ -93,7 +93,7 @@ class K:
         raise AssertionError("props use a fixed series list, never the category walk")
 
     def orderbooks(self, tickers):
-        assert tickers == [T], tickers
+        assert set(tickers) <= {T, T3}, tickers
         return {T: {"yes_dollars": [["0.4000", "120"]], "no_dollars": [["0.5500", "30"]]}}
 
     def markets(self, status=None, tickers=None, max_items=None, **kw):
@@ -119,8 +119,8 @@ def main():
           set(o) == {"yes", "no"} and all(x["ticker"] == T for x in o.values()) and close(o["yes"]["price"], .40) and o["yes"]["queue_ahead"] == 120
           and close(o["no"]["price"], .55) and r["placed"] == 2, (r, o))
     check("the bid is pulled AT tip-off (ESPN), not an hour before Kalshi's expected end of the game", close(o["yes"]["cancel_ts"], START) and START < C1 - 3600)
-    check("a game starting in 20 minutes, and a game ESPN does not list, are left alone",
-          pm.state["games_matched"] == 2 and not wdb.query("SELECT 1 FROM prop_orders2 WHERE ticker IN (?, ?)", (T2, T3)), pm.state)
+    check("a game starting in 20 minutes is left alone",
+          pm.state["games_matched"] == 2 and not wdb.query("SELECT 1 FROM prop_orders2 WHERE ticker = ?", (T2,)), pm.state)
     check("props are kept in their own table: the Mentions table is untouched",
           not wdb.query("SELECT name FROM sqlite_master WHERE name='men_orders'") or not wdb.query("SELECT 1 FROM men_orders"))
 
@@ -148,6 +148,18 @@ def main():
     pm.refresh_starts(NOW + 2000)
     check("a failed NBA schedule read keeps the NBA start times already known, reports the error, and is retried in 5 minutes",
           pm._starts.get("26NOV25LALBOS") == START and pm.state["schedule_error"] and close(pm._starts_ts, NOW + 2000 - P.STARTS_EVERY + P.RETRY_S), (pm._starts, pm.state))
+    # ESPN lists LAL-BOS only; the DEN-PHX game ESPN lacks is estimated from Kalshi's expected end (- 3 h); the estimate is checked
+    est = P.PropsMaker(lambda: {}, WarehouseDB(Path(tempfile.mkdtemp()) / "e.db"), K(), session=Ses())
+    est.refresh_starts(NOW)
+    e_end = NOW + 8 * 3600
+    st_known = est.stop_time({"expected_expiration_time": iso(START + 3 * 3600 + 600)}, "KXNBAPTSPROT-26NOV25LALBOS", C1, NOW)
+    st_est = est.stop_time({"expected_expiration_time": iso(e_end)}, "KXNBAPTSPROT-26NOV25DENPHX", e_end, NOW)
+    st_nfl = est.stop_time({"expected_expiration_time": iso(e_end)}, "KXNFLTD-26NOV25DENKC", e_end, NOW)
+    ec = est.est_check()
+    check("a game ESPN knows uses ESPN's start, and the estimate is compared with it (10 min off here)",
+          close(st_known, START) and ec["games_compared"] == 1 and ec["max_off_min"] == 10.0 and ec["off_over_15_min"] == 0, ec)
+    check("an NBA game ESPN lacks is pulled at Kalshi's expected end minus 3 h, and listed as estimated; an NFL game is not estimated",
+          close(st_est, e_end - 3 * 3600) and ec["games_bid_on_estimate"] == ["26NOV25DENPHX"] and st_nfl is None, (st_est, ec, st_nfl))
     check("the client it is given has no order methods", not any(hasattr(k, a) for a in ("create_order", "cancel_order")))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)

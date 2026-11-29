@@ -30,6 +30,7 @@ MIN_LEAD_S = 1800                    # place only on games starting at least 30 
 MAX_LEAD_S = 24 * 3600
 STARTS_EVERY = 1800                  # re-read the schedules every 30 minutes
 RETRY_S = 300                        # ... or 5 minutes after a failed read
+NBA_EST_S = 3 * 3600                 # when ESPN has no NBA start: Kalshi's expected end minus 3 hours (checked against ESPN, see est_check)
 
 
 def schedule(js: dict) -> list[dict]:
@@ -55,6 +56,8 @@ class PropsMaker(MentionsPaper):
         self._starts: dict = {}          # Kalshi event suffix (e.g. 26NOV28ORLWAS) -> ESPN start
         self._by_league: dict = {}       # league -> {suffix: start}; a league whose read fails keeps its last good list
         self._starts_ts = 0.0
+        self._est_diff: dict = {}        # event suffix -> ESPN start minus the estimate (s), for every game where both are known
+        self._estimated: set = set()     # event suffixes bid on with an estimated start
 
     def series(self, now: float) -> list[str]:
         ss = list(self.opt("prop_series", PROP_SERIES))
@@ -91,15 +94,33 @@ class PropsMaker(MentionsPaper):
         """Pulled at the game's start (ESPN); only for games starting 30 min to 24 h from now."""
         if now - self._starts_ts > STARTS_EVERY:
             self.refresh_starts(now)
-        st = self._starts.get(event.split("-", 1)[1] if "-" in event else "")
+        suf = event.split("-", 1)[1] if "-" in event else ""
+        st = self._starts.get(suf)
+        exp = _ts(m.get("expected_expiration_time"))
+        if event.startswith("KXNBA") and exp:
+            if st is not None:
+                self._est_diff[suf] = st - (exp - NBA_EST_S)
+            else:
+                st = exp - NBA_EST_S                 # ESPN did not give this game: estimate from Kalshi's expected end
+                if now + MIN_LEAD_S <= st <= now + MAX_LEAD_S:
+                    self._estimated.add(suf)
         if st is None or not now + MIN_LEAD_S <= st <= now + MAX_LEAD_S:
             return None
         return st
 
+    def est_check(self) -> dict:
+        """How far the NBA estimate (expected end - 3 h) is from ESPN's real start, over every game where both are known."""
+        d = sorted(abs(v) / 60 for v in self._est_diff.values())
+        return {"games_compared": len(d), "median_off_min": round(d[len(d) // 2], 1) if d else None, "max_off_min": round(d[-1], 1) if d else None,
+                "off_over_15_min": sum(1 for x in d if x > 15),
+                "worst": sorted(((k, round(v / 60, 1)) for k, v in self._est_diff.items()), key=lambda x: -abs(x[1]))[:5],
+                "games_bid_on_estimate": sorted(self._estimated)}
+
     def status(self) -> dict:
         out = super().status()
         out["window_h"] = [MIN_LEAD_S / 3600, MAX_LEAD_S / 3600]
-        out["pulled_at"] = "game start (ESPN)"
+        out["pulled_at"] = "game start (ESPN; NBA estimated from Kalshi when ESPN fails)"
+        out["est_check"] = self.est_check()
         try:
             v1 = self.db.query("SELECT COUNT(*) n, COALESCE(SUM(pnl), 0) pnl, COALESCE(SUM(CASE WHEN status='filled' THEN filled * price END), 0) staked "
                                "FROM prop_orders WHERE status='filled'")[0]
