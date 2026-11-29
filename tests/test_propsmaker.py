@@ -138,6 +138,16 @@ def main():
           close(o["no"]["pnl"], 4.5 - 0.05) and close(o["yes"]["pnl"], -2.0 - 0.03), (o["no"]["pnl"], o["yes"]["pnl"]))
     row = {x["key"]: x for x in SB.board(wdb)["strategies"]}["props_maker"]
     check("on the scoreboard as its own row", row["score"]["trades"] == 2 and close(row["score"]["pnl"], 4.45 - 2.03, 0.01), row["score"])
+    # ESPN drops the NBA read on a later refresh: the NBA start times already known are kept, and it retries in 5 minutes
+    class Bad(Ses):
+        def get(self, url, params=None, headers=None, timeout=None):
+            if "basketball/nba" in url:
+                raise ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
+            return super().get(url, params, headers, timeout)
+    pm.http = Bad()
+    pm.refresh_starts(NOW + 2000)
+    check("a failed NBA schedule read keeps the NBA start times already known, reports the error, and is retried in 5 minutes",
+          pm._starts.get("26NOV25LALBOS") == START and pm.state["schedule_error"] and close(pm._starts_ts, NOW + 2000 - P.STARTS_EVERY + P.RETRY_S), (pm._starts, pm.state))
     check("the client it is given has no order methods", not any(hasattr(k, a) for a in ("create_order", "cancel_order")))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)

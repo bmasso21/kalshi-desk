@@ -29,6 +29,7 @@ PROP_LEAGUES = ("nba", "nfl")
 MIN_LEAD_S = 1800                    # place only on games starting at least 30 min from now
 MAX_LEAD_S = 24 * 3600
 STARTS_EVERY = 1800                  # re-read the schedules every 30 minutes
+RETRY_S = 300                        # ... or 5 minutes after a failed read
 
 
 def schedule(js: dict) -> list[dict]:
@@ -52,6 +53,7 @@ class PropsMaker(MentionsPaper):
         super().__init__(cfg_getter, wdb, kalshi_client)
         self.http = session or requests.Session()
         self._starts: dict = {}          # Kalshi event suffix (e.g. 26NOV28ORLWAS) -> ESPN start
+        self._by_league: dict = {}       # league -> {suffix: start}; a league whose read fails keeps its last good list
         self._starts_ts = 0.0
 
     def series(self, now: float) -> list[str]:
@@ -60,10 +62,11 @@ class PropsMaker(MentionsPaper):
         return ss
 
     def refresh_starts(self, now: float):
-        starts, games, err = {}, 0, []
+        games, err = 0, []
         et = (dt.datetime.fromtimestamp(now, dt.timezone.utc) - dt.timedelta(hours=5)).date()
         for lg in PROP_LEAGUES:
             path, extra, series = LEAGUES[lg]
+            starts = {}
             try:
                 evs = {}
                 for e in self.k.paginate("/events", "events", {"series_ticker": series, "status": "open", "with_nested_markets": "true", "limit": 200}, max_items=400):
@@ -77,12 +80,12 @@ class PropsMaker(MentionsPaper):
                         mt = match_fixture({"start_ts": g["start"], "p1": a["name"], "p2": b["name"], "p1_abbr": a["abbr"], "p2_abbr": b["abbr"]}, evs)
                         if mt and "-" in (mt[0] or ""):
                             starts[mt[0].split("-", 1)[1]] = g["start"]
+                self._by_league[lg] = starts
             except Exception as e:
                 err.append(f"{lg}: {str(e)[:120]}")
-        if starts or not err:
-            self._starts = starts
-        self._starts_ts = now
-        self.state.update(games_scheduled=games, games_matched=len(starts), schedule_error="; ".join(err) or None)
+        self._starts = {k: v for lg in PROP_LEAGUES for k, v in (self._by_league.get(lg) or {}).items()}
+        self._starts_ts = now - (STARTS_EVERY - RETRY_S if err else 0)        # a failed read is retried in 5 minutes
+        self.state.update(games_scheduled=games, games_matched=len(self._starts), schedule_error="; ".join(err) or None)
 
     def stop_time(self, m: dict, event: str, end: float, now: float) -> float | None:
         """Pulled at the game's start (ESPN); only for games starting 30 min to 24 h from now."""
