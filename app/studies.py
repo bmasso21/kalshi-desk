@@ -63,6 +63,63 @@ def _stat(groups: dict) -> dict:
             "t": round(mean / se, 2) if se else None}
 
 
+SIDE_HOURS = (24, 12, 6, 4, 3, 1)
+
+
+def sides(conn, flt: dict | None = None) -> dict:
+    """The over against the under: buying YES at the ask and buying NO at the ask (1 - YES bid), kept SEPARATE by side
+    (calib mixes them), by price band and by hours before the close, with the taker fee. For player props and game
+    totals YES is the over; for 'anytime touchdown' YES is 'he scores'. Prop and game markets close at the end of the
+    game, so 4+ hours before the close is before the game for the NBA and NFL. Clustered t by event; first/second half."""
+    flt = flt or {}
+    w, args = _where(flt)
+    span = conn.execute(f"SELECT MIN(m.close_ts) a, MAX(m.close_ts) b, COUNT(*) n FROM wh_markets m WHERE {w}", args).fetchone()
+    if not span["n"]:
+        return {"markets": 0, "note": "no settled markets in scope"}
+    mid = (span["a"] + span["b"]) / 2
+    rows, by_series = [], []
+    for h in SIDE_HOURS:
+        sql = f"""
+        SELECT COALESCE(m.event_ticker, m.ticker) ev, m.series_ticker ser, m.result res, m.close_ts ct, c.bid_c bid, c.ask_c ask,
+               COALESCE(s.fee_multiplier, 1) mult
+        FROM wh_markets m LEFT JOIN wh_series s ON s.series_ticker = m.series_ticker
+        JOIN wh_candles c ON c.ticker = m.ticker AND c.period = 60 AND c.end_ts = (
+            SELECT MAX(c2.end_ts) FROM wh_candles c2 WHERE c2.ticker = m.ticker AND c2.period = 60 AND c2.end_ts <= m.close_ts - ?)
+        WHERE {w} AND c.end_ts >= m.close_ts - ?"""
+        g: dict = {}
+        meta: dict = {}
+        gs: dict = {}
+        for r in conn.execute(sql, [h * 3600] + args + [(h + 1.5) * 3600]):
+            if not r["bid"] or not r["ask"] or not (0 < r["bid"] < r["ask"] < 1) or r["ask"] - r["bid"] > LATE_MAX_SPREAD + 1e-9:
+                continue
+            for side, price, won in (("yes", r["ask"], r["res"] == "yes"), ("no", 1 - r["bid"], r["res"] == "no")):
+                b = min(9, int(price * 10 + 1e-9))
+                ret = (1.0 if won else 0.0) - price - TAKER * r["mult"] * price * (1 - price)
+                for k in ("all", 0 if r["ct"] < mid else 1):
+                    e = g.setdefault((side, b, k), {}).setdefault(r["ev"], [0.0, 0.0])
+                    e[0] += 1
+                    e[1] += ret
+                x = meta.setdefault((side, b), [0, 0, 0.0])
+                x[0] += 1
+                x[1] += won
+                x[2] += price
+                if 0.10 <= price < 0.70:                                          # the band where the props test made its money
+                    e = gs.setdefault((r["ser"], side), {}).setdefault(r["ev"], [0.0, 0.0])
+                    e[0] += 1
+                    e[1] += ret
+        for (side, b) in sorted(meta):
+            n, wins, px = meta[(side, b)]
+            p = px / n
+            rows.append({"hours_before": h, "side": side, "bucket": f"{b * 10 if b else 1}-{b * 10 + 9}c", "buys": n, "avg_price_c": round(100 * p, 1),
+                         "win_pct": round(100 * wins / n, 2), "breakeven_pct": round(100 * (p + TAKER * p * (1 - p)), 2),
+                         "all": _stat(g.get((side, b, "all"), {})), "first_half": _stat(g.get((side, b, 0), {})),
+                         "second_half": _stat(g.get((side, b, 1), {}))})
+        for (ser, side), ev in sorted(gs.items()):
+            by_series.append({"hours_before": h, "series": ser, "side": side, "band": "10-69c", **_stat(ev)})
+    return {"markets": span["n"], "from": span["a"], "to": span["b"], "split_at": mid, "rows": rows, "by_series": by_series,
+            "max_spread_c": round(100 * LATE_MAX_SPREAD)}
+
+
 def _where(flt: dict, alias="m") -> tuple[str, list]:
     sql, args = f"{alias}.result IN ('yes','no')", []
     if flt.get("categories"):
@@ -283,7 +340,7 @@ def baskets(conn, flt: dict | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- scalp --
-EXTRA = ("scalp", "hourly", "goldfv", "gasfv", "newmkt", "newflow", "wxlock", "rainlock")                  # run only when asked for: it applies to short contracts (15 minutes and the like)
+EXTRA = ("scalp", "hourly", "goldfv", "gasfv", "newmkt", "newflow", "wxlock", "rainlock", "sides")                  # run only when asked for: it applies to short contracts (15 minutes and the like)
 SCALP_ENTRY_MIN = (2, 5, 10)         # minutes after the contract opens
 SCALP_STOPS = (None, 0.25, 0.50)     # sell if the price falls this fraction below what was paid; None = no stop
 SCALP_TARGETS = (0.05, 0.10, 0.20, 0.35, 0.60, None)   # take profit at +x%; None = hold to the end
@@ -1284,7 +1341,7 @@ def rainlock(conn, flt: dict | None = None, session=None, fetch=None) -> dict:
             "readings_wrong_examples": wrong}
 
 
-RUN = {"longshot": longshot, "calib": calib, "late": late, "baskets": baskets, "scalp": scalp, "hourly": hourly, "goldfv": goldfv, "gasfv": gasfv, "newmkt": newmkt, "newflow": newflow, "wxlock": wxlock, "rainlock": rainlock}
+RUN = {"longshot": longshot, "calib": calib, "late": late, "baskets": baskets, "scalp": scalp, "hourly": hourly, "goldfv": goldfv, "gasfv": gasfv, "newmkt": newmkt, "newflow": newflow, "wxlock": wxlock, "rainlock": rainlock, "sides": sides}
 
 
 class Studies:

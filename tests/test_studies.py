@@ -495,8 +495,32 @@ def rainlock_test():
     check("rainlock is a named study and only runs when asked for", "rainlock" in ST.RUN and "rainlock" in ST.EXTRA and "rainlock" not in ST.KINDS)
 
 
+def sides_test():
+    import sqlite3
+    tmp = tempfile.mkdtemp()
+    wdb = WarehouseDB(Path(tmp) / "s.db")
+    C = 1_790_000_000.0
+    wdb.execute("INSERT INTO wh_series VALUES('P', 'Sports', 'P', 'quadratic', 1.0, 'daily', '{}', 0)")
+    # two props of two games; 6 h before the close each is quoted 40c bid / 42c ask (NO costs 60c); both finish NO (under)
+    for t, ev in (("P-G1-A", "P-G1"), ("P-G2-B", "P-G2")):
+        wdb.execute("INSERT INTO wh_markets(ticker, event_ticker, series_ticker, category, status, open_ts, close_ts, result, volume, complete) "
+                    "VALUES(?,?, 'P', 'Sports', 'finalized', ?, ?, 'no', 100, 1)", (t, ev, C - 86400 * 2, C))
+        wdb.execute("INSERT INTO wh_candles(ticker, period, end_ts, bid_c, ask_c) VALUES(?, 60, ?, 0.40, 0.42)", (t, int(C - 6 * 3600)))
+    conn = sqlite3.connect(str(Path(tmp) / "s.db"))
+    conn.row_factory = sqlite3.Row
+    r = ST.sides(conn, {"series": ["P"]})
+    at6 = {(x["side"], x["bucket"]): x for x in r["rows"] if x["hours_before"] == 6}
+    no, yes = at6[("no", "60-69c")], at6[("yes", "40-49c")]
+    check("sides: the over (YES at the 42c ask) and the under (NO at 1 - 40c bid = 60c) are scored separately, with the taker fee",
+          close(no["all"]["ret_c"], 100 * (0.40 - 0.07 * 0.6 * 0.4), 0.01) and close(yes["all"]["ret_c"], -100 * (0.42 + 0.07 * 0.42 * 0.58), 0.01)
+          and no["all"]["events"] == 2 and no["win_pct"] == 100.0, (no, yes))
+    bs = {(x["hours_before"], x["side"]): x for x in r["by_series"] if x["series"] == "P"}
+    check("sides: per series for prices 10-69c; named-only study", bs[(6, "no")]["events"] == 2 and "sides" in ST.EXTRA and "sides" in ST.RUN, bs)
+
+
 if __name__ == "__main__":
     main()
+    sides_test()
     newmkt_test()
     newflow_test()
     wxlock_test()

@@ -20,7 +20,7 @@ PREFIX = "/trade-api/v2"
 
 def mk(ticker, ev, sub, yb, ya, status="active", vol=500, prev=None, last=None, size=200):
     return {"ticker": ticker, "event_ticker": ev, "market_type": "binary", "title": f"{ev} {sub}",
-            "yes_sub_title": sub, "status": status, "close_time": "2026-12-01T00:00:00Z",
+            "yes_sub_title": sub, "status": status, "close_time": "2030-01-01T00:00:00Z",
             "yes_bid_dollars": f"{yb:.4f}", "yes_ask_dollars": f"{ya:.4f}",
             "no_bid_dollars": f"{1 - ya:.4f}", "no_ask_dollars": f"{1 - yb:.4f}",
             "yes_bid_size_fp": f"{size:.2f}", "yes_ask_size_fp": f"{size:.2f}",

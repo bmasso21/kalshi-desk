@@ -1,2 +1,2 @@
 """Kalshi Desk - local trading assistant for Kalshi event contracts."""
-__version__ = "3.34.4"
+__version__ = "3.34.5"
