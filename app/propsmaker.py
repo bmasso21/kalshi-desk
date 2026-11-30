@@ -30,7 +30,12 @@ MIN_LEAD_S = 1800                    # place only on games starting at least 30 
 MAX_LEAD_S = 24 * 3600
 STARTS_EVERY = 1800                  # re-read the schedules every 30 minutes
 RETRY_S = 300                        # ... or 5 minutes after a failed read
-NBA_EST_S = 3 * 3600                 # when ESPN has no NBA start: Kalshi's expected end minus 3 hours (checked against ESPN, see est_check)
+NBA_EST_S = 3 * 3600                 # NBA estimate when ESPN has no start: Kalshi's occurrence time minus 3 hours ...
+EST_MIN_GAMES = 10                   # ... used only after it matched ESPN within 15 min on at least this many games, none worse
+# 3.34.3 estimated from expected_expiration_time - 3 h. On 29 Nov Kalshi set that to tip-off + 6 h on half of the
+# Atlanta-New York props, so bids went up on 5 games already in progress. Those bids are voided (VOID_EVENTS).
+VOID_EVENTS = ("26NOV29ATLNYK", "26NOV29DENTOR", "26NOV29NOPPOR", "26NOV29ORLDET", "26NOV29PHXUTA")
+VOID_AFTER, VOID_BEFORE = 1795996800, 1796004000     # 30 Nov 2026 00:00-02:00 UTC, while 3.34.3 ran
 
 
 def schedule(js: dict) -> list[dict]:
@@ -58,6 +63,10 @@ class PropsMaker(MentionsPaper):
         self._starts_ts = 0.0
         self._est_diff: dict = {}        # event suffix -> ESPN start minus the estimate (s), for every game where both are known
         self._estimated: set = set()     # event suffixes bid on with an estimated start
+        for suf in VOID_EVENTS:
+            self.db.execute(f"UPDATE {self.TABLE} SET status='void' WHERE event=? AND ts>? AND ts<?", (f"KXNBAPTSPROT-{suf}", VOID_AFTER, VOID_BEFORE))
+            for ser in ("KXNBAREBPROT", "KXNBA3PTPROT"):
+                self.db.execute(f"UPDATE {self.TABLE} SET status='void' WHERE event=? AND ts>? AND ts<?", (f"{ser}-{suf}", VOID_AFTER, VOID_BEFORE))
 
     def series(self, now: float) -> list[str]:
         ss = list(self.opt("prop_series", PROP_SERIES))
@@ -96,17 +105,21 @@ class PropsMaker(MentionsPaper):
             self.refresh_starts(now)
         suf = event.split("-", 1)[1] if "-" in event else ""
         st = self._starts.get(suf)
-        exp = _ts(m.get("expected_expiration_time"))
-        if event.startswith("KXNBA") and exp:
+        occ = _ts(m.get("occurrence_datetime"))
+        if event.startswith("KXNBA") and occ:
             if st is not None:
-                self._est_diff[suf] = st - (exp - NBA_EST_S)
-            else:
-                st = exp - NBA_EST_S                 # ESPN did not give this game: estimate from Kalshi's expected end
+                self._est_diff[suf] = st - (occ - NBA_EST_S)
+            elif self.estimate_trusted():
+                st = occ - NBA_EST_S                 # ESPN did not give this game: estimate from Kalshi's occurrence time
                 if now + MIN_LEAD_S <= st <= now + MAX_LEAD_S:
                     self._estimated.add(suf)
         if st is None or not now + MIN_LEAD_S <= st <= now + MAX_LEAD_S:
             return None
         return st
+
+    def estimate_trusted(self) -> bool:
+        d = [abs(v) for v in self._est_diff.values()]
+        return len(d) >= EST_MIN_GAMES and max(d) <= 15 * 60
 
     def est_check(self) -> dict:
         """How far the NBA estimate (expected end - 3 h) is from ESPN's real start, over every game where both are known."""
@@ -114,12 +127,12 @@ class PropsMaker(MentionsPaper):
         return {"games_compared": len(d), "median_off_min": round(d[len(d) // 2], 1) if d else None, "max_off_min": round(d[-1], 1) if d else None,
                 "off_over_15_min": sum(1 for x in d if x > 15),
                 "worst": sorted(((k, round(v / 60, 1)) for k, v in self._est_diff.items()), key=lambda x: -abs(x[1]))[:5],
-                "games_bid_on_estimate": sorted(self._estimated)}
+                "games_bid_on_estimate": sorted(self._estimated), "in_use": self.estimate_trusted(), "needs_games": EST_MIN_GAMES}
 
     def status(self) -> dict:
         out = super().status()
         out["window_h"] = [MIN_LEAD_S / 3600, MAX_LEAD_S / 3600]
-        out["pulled_at"] = "game start (ESPN; NBA estimated from Kalshi when ESPN fails)"
+        out["pulled_at"] = "game start (ESPN; NBA estimated from Kalshi only once the estimate has proven accurate)"
         out["est_check"] = self.est_check()
         try:
             v1 = self.db.query("SELECT COUNT(*) n, COALESCE(SUM(pnl), 0) pnl, COALESCE(SUM(CASE WHEN status='filled' THEN filled * price END), 0) staked "

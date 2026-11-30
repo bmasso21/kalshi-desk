@@ -148,18 +148,36 @@ def main():
     pm.refresh_starts(NOW + 2000)
     check("a failed NBA schedule read keeps the NBA start times already known, reports the error, and is retried in 5 minutes",
           pm._starts.get("26NOV25LALBOS") == START and pm.state["schedule_error"] and close(pm._starts_ts, NOW + 2000 - P.STARTS_EVERY + P.RETRY_S), (pm._starts, pm.state))
-    # ESPN lists LAL-BOS only; the DEN-PHX game ESPN lacks is estimated from Kalshi's expected end (- 3 h); the estimate is checked
+    # ESPN lists LAL-BOS only. The NBA estimate (Kalshi occurrence time - 3 h) is compared with ESPN where both exist and is
+    # used for a game ESPN lacks ONLY after it matched within 15 min on 10+ games.
     est = P.PropsMaker(lambda: {}, WarehouseDB(Path(tempfile.mkdtemp()) / "e.db"), K(), session=Ses())
     est.refresh_starts(NOW)
-    e_end = NOW + 8 * 3600
-    st_known = est.stop_time({"expected_expiration_time": iso(START + 3 * 3600 + 600)}, "KXNBAPTSPROT-26NOV25LALBOS", C1, NOW)
-    st_est = est.stop_time({"expected_expiration_time": iso(e_end)}, "KXNBAPTSPROT-26NOV25DENPHX", e_end, NOW)
-    st_nfl = est.stop_time({"expected_expiration_time": iso(e_end)}, "KXNFLTD-26NOV25DENKC", e_end, NOW)
+    e_occ = NOW + 8 * 3600
+    st_known = est.stop_time({"occurrence_datetime": iso(START + 3 * 3600 + 600), "expected_expiration_time": iso(START + 6 * 3600)},
+                             "KXNBAPTSPROT-26NOV25LALBOS", C1, NOW)
+    st_untrusted = est.stop_time({"occurrence_datetime": iso(e_occ)}, "KXNBAPTSPROT-26NOV25DENPHX", e_occ, NOW)
     ec = est.est_check()
-    check("a game ESPN knows uses ESPN's start, and the estimate is compared with it (10 min off here)",
-          close(st_known, START) and ec["games_compared"] == 1 and ec["max_off_min"] == 10.0 and ec["off_over_15_min"] == 0, ec)
-    check("an NBA game ESPN lacks is pulled at Kalshi's expected end minus 3 h, and listed as estimated; an NFL game is not estimated",
-          close(st_est, e_end - 3 * 3600) and ec["games_bid_on_estimate"] == ["26NOV25DENPHX"] and st_nfl is None, (st_est, ec, st_nfl))
+    check("a game ESPN knows uses ESPN's start (never Kalshi's expected end, which was tip-off + 6 h on some props); the estimate is compared (10 min off)",
+          close(st_known, START) and ec["games_compared"] == 1 and ec["max_off_min"] == 10.0 and ec["in_use"] is False, ec)
+    check("an NBA game ESPN lacks gets NO bid while the estimate has fewer than 10 games of proof", st_untrusted is None and not ec["games_bid_on_estimate"], ec)
+    for i in range(10):
+        est._est_diff[f"G{i}"] = 300
+    st_est = est.stop_time({"occurrence_datetime": iso(e_occ)}, "KXNBAPTSPROT-26NOV25DENPHX", e_occ, NOW)
+    st_nfl = est.stop_time({"occurrence_datetime": iso(e_occ)}, "KXNFLTD-26NOV25DENKC", e_occ, NOW)
+    check("after 11 games within 15 min it is used: pulled at occurrence - 3 h and listed; NFL is never estimated",
+          est.est_check()["in_use"] and close(st_est, e_occ - 3 * 3600) and "26NOV25DENPHX" in est.est_check()["games_bid_on_estimate"] and st_nfl is None)
+    est._est_diff["G0"] = 20 * 60
+    check("one game off by more than 15 min switches the estimate off again", not est.estimate_trusted())
+    vdb = WarehouseDB(Path(tempfile.mkdtemp()) / "v.db")
+    P.PropsMaker(lambda: {}, vdb, K(), session=Ses())
+    vdb.execute("INSERT INTO prop_orders2(ts, ticker, event, series, side, price, queue_ahead, size, close_ts, cancel_ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (P.VOID_AFTER + 600, "KXNBAPTSPROT-26NOV29ATLNYK-X-10", "KXNBAPTSPROT-26NOV29ATLNYK", "KXNBAPTSPROT", "yes", .5, 0, 10, 0, 0))
+    vdb.execute("INSERT INTO prop_orders2(ts, ticker, event, series, side, price, queue_ahead, size, close_ts, cancel_ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (P.VOID_AFTER - 6 * 3600, "KXNBAPTSPROT-26NOV29ATLNYK-Y-10", "KXNBAPTSPROT-26NOV29ATLNYK", "KXNBAPTSPROT", "yes", .5, 0, 10, 0, 0))
+    P.PropsMaker(lambda: {}, vdb, K(), session=Ses())
+    vs = {r["ticker"][-4:]: r["status"] for r in vdb.query("SELECT ticker, status FROM prop_orders2")}
+    check("the bids 3.34.3 placed on games already in progress are voided; earlier pre-game bids on the same game are kept",
+          vs == {"X-10": "void", "Y-10": "resting"}, vs)
     check("the client it is given has no order methods", not any(hasattr(k, a) for a in ("create_order", "cancel_order")))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)
