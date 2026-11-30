@@ -516,6 +516,18 @@ def sides_test():
           and no["all"]["events"] == 2 and no["win_pct"] == 100.0, (no, yes))
     bs = {(x["hours_before"], x["side"]): x for x in r["by_series"] if x["series"] == "P"}
     check("sides: per series for prices 10-69c; named-only study", bs[(6, "no")]["events"] == 2 and "sides" in ST.EXTRA and "sides" in ST.RUN, bs)
+    # look-ahead guard: a prop hit mid-game closes early; hours count back from the END of its game, not its own close
+    wdb.execute("INSERT INTO wh_markets(ticker, event_ticker, series_ticker, category, status, open_ts, close_ts, result, volume, complete) "
+                "VALUES('P-G3-HIT', 'P-G3', 'P', 'Sports', 'finalized', ?, ?, 'yes', 100, 1)", (C - 86400 * 2, C - 2 * 3600))
+    wdb.execute("INSERT INTO wh_markets(ticker, event_ticker, series_ticker, category, status, open_ts, close_ts, result, volume, complete) "
+                "VALUES('P-G3-MISS', 'P-G3', 'P', 'Sports', 'finalized', ?, ?, 'no', 100, 1)", (C - 86400 * 2, C))
+    wdb.execute("INSERT INTO wh_candles(ticker, period, end_ts, bid_c, ask_c) VALUES('P-G3-HIT', 60, ?, 0.80, 0.82)", (int(C - 3 * 3600),))   # 1 h before ITS close
+    wdb.execute("INSERT INTO wh_candles(ticker, period, end_ts, bid_c, ask_c) VALUES('P-G3-HIT', 60, ?, 0.30, 0.32)", (int(C - 6 * 3600),))
+    r2 = ST.sides(conn, {"series": ["P"]})
+    one = [x for x in r2["rows"] if x["hours_before"] == 1 and x["side"] == "yes"]
+    six = {(x["side"], x["bucket"]): x for x in r2["rows"] if x["hours_before"] == 6}
+    check("sides: hours count back from the end of the game, so a prop hit mid-game is not priced 'one hour before' its own early close",
+          not any(x["bucket"] == "80-89c" for x in one) and ("yes", "30-39c") in six, (one, sorted(six)))
 
 
 if __name__ == "__main__":

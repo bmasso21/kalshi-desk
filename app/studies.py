@@ -69,8 +69,10 @@ SIDE_HOURS = (24, 12, 6, 4, 3, 1)
 def sides(conn, flt: dict | None = None) -> dict:
     """The over against the under: buying YES at the ask and buying NO at the ask (1 - YES bid), kept SEPARATE by side
     (calib mixes them), by price band and by hours before the close, with the taker fee. For player props and game
-    totals YES is the over; for 'anytime touchdown' YES is 'he scores'. Prop and game markets close at the end of the
-    game, so 4+ hours before the close is before the game for the NBA and NFL. Clustered t by event; first/second half."""
+    totals YES is the over; for 'anytime touchdown' YES is 'he scores'. Hours are counted back from the END OF THE EVENT
+    (the last close of any market in it), not from each market's own close: a prop that is hit mid-game closes at that
+    moment, so 'one hour before its close' would be one hour before the player got there - a look-ahead that made
+    late YES buys look hugely profitable in the first run. Clustered t by event; first/second half."""
     flt = flt or {}
     w, args = _where(flt)
     span = conn.execute(f"SELECT MIN(m.close_ts) a, MAX(m.close_ts) b, COUNT(*) n FROM wh_markets m WHERE {w}", args).fetchone()
@@ -83,9 +85,11 @@ def sides(conn, flt: dict | None = None) -> dict:
         SELECT COALESCE(m.event_ticker, m.ticker) ev, m.series_ticker ser, m.result res, m.close_ts ct, c.bid_c bid, c.ask_c ask,
                COALESCE(s.fee_multiplier, 1) mult
         FROM wh_markets m LEFT JOIN wh_series s ON s.series_ticker = m.series_ticker
+        JOIN (SELECT COALESCE(event_ticker, ticker) ev2, MAX(close_ts) end_ts FROM wh_markets WHERE result IN ('yes','no')
+              GROUP BY COALESCE(event_ticker, ticker)) e ON e.ev2 = COALESCE(m.event_ticker, m.ticker)
         JOIN wh_candles c ON c.ticker = m.ticker AND c.period = 60 AND c.end_ts = (
-            SELECT MAX(c2.end_ts) FROM wh_candles c2 WHERE c2.ticker = m.ticker AND c2.period = 60 AND c2.end_ts <= m.close_ts - ?)
-        WHERE {w} AND c.end_ts >= m.close_ts - ?"""
+            SELECT MAX(c2.end_ts) FROM wh_candles c2 WHERE c2.ticker = m.ticker AND c2.period = 60 AND c2.end_ts <= e.end_ts - ?)
+        WHERE {w} AND c.end_ts >= e.end_ts - ?"""
         g: dict = {}
         meta: dict = {}
         gs: dict = {}
