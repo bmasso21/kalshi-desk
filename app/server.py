@@ -1385,6 +1385,15 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
     def rain_view():
         return rainw.status()
 
+    from .favwatch import FavWatch
+    favw = FavWatch(lambda: cfg.data.get("favorites") or {}, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
+    if start_engine:
+        favw.start()
+
+    @app.get("/api/favorites")
+    def favorites_view():
+        return favw.status()
+
     from .rfqlog import RfqLog
     rfql = RfqLog(lambda: cfg.data, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
     if start_engine:
@@ -1407,6 +1416,7 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
                 ("flow", "Early flow", floww.state, "last", bool(floww.opt("flow_enabled", True))),
                 ("final", "Games decided", finalw.state, "last", bool(finalw.opt("final_enabled", False))),
                 ("rain", "Rain observed", rainw.state, "last", bool(rainw.opt("rain_enabled", True))),
+                ("favorites", "Favourites", favw.state, "last", bool(favw.opt("fav_enabled", True))),
                 ("rfq", "Combo requests log", rfql.state, "last", bool(rfql.opt("enabled", True))),
                 ("gold", "Gold watch", gapwatch.state, "last_check", bool(gapwatch.enabled))]
         return {"trackers": [{"key": k, "name": n, "on": on, "last": st.get(f), "running": bool(st.get("running")),

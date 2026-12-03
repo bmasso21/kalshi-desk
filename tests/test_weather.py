@@ -404,10 +404,11 @@ def main():
     b = c.get("/api/weather/board?days=2").json()
     check("API board responds (no open events in synthetic past world)", b["events"] == [] and "note" in b)
     check("API eval needs the CSRF token", c.post("/api/weather/eval").status_code in (401, 403))
-    check("version 3.35.0", c.get("/api/session").status_code == 200 and __import__("app").__version__ == "3.35.0")
+    check("version 3.36.0", c.get("/api/session").status_code == 200 and __import__("app").__version__ == "3.36.0")
     tr = {t["key"]: t for t in c.get("/api/trackers").json()["trackers"]}
     check("API /api/trackers: one line per paper tracker; the retired gold watch is reported as off so the Home page hides it",
-          set(tr) == {"sports", "fed", "gas", "mentions", "props", "poly", "arb", "flow", "final", "rain", "rfq", "gold"} and tr["gold"]["on"] is False and tr["gas"]["on"] is True
+          set(tr) == {"sports", "fed", "gas", "mentions", "props", "poly", "arb", "flow", "final", "rain", "favorites", "rfq", "gold"} and tr["gold"]["on"] is False and tr["gas"]["on"] is True
+          and tr["favorites"]["on"] is True
           and all(set(t) >= {"name", "last", "error", "note", "running"} for t in tr.values()), tr)
     page = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
     check("page: retired and parked things are hidden unless asked for; arbitrage has its own tab",

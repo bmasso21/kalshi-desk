@@ -139,6 +139,19 @@ def sources(wdb) -> list[dict]:
                 "rows": [{"pnl": r["pnl"] / r["size"], "cost": r["price"] + r["fee"] / r["size"], "cluster": r["event"], "ts": r["settled_ts"] or r["ts"]}
                          for r in rp if r["status"] == "settled" and r["pnl"] is not None and r["size"]],
                 "open": sum(1 for r in rp if r["status"] == "open")})
+    fv3 = q("SELECT strat, event, price, size, fee, pnl, close_ts, status FROM fav_picks")
+    for key, desc in (("weather_no_24", "Climate and Weather markets: NO bought at the real ask when it costs 80-89c, 23.5-25 h before the close "
+                                         "(spread 3c or less). Backtest: +1.7c a contract over 1,694 events, t 2.4, positive in both halves. Scored per contract"),
+                      ("fav_24", "Weather, Economics and Entertainment: whichever side costs 90-99c, bought at the real ask 23.5-25 h before the close "
+                                 "(spread 3c or less). Backtest: +0.1c to +3.2c by category, small samples with almost no losses. Scored per contract"),
+                      ("fav_6", "The same favourites rule, 5.5-7 h before the close. Backtest: +0.6c to +1.8c by category. Scored per contract")):
+        from .favwatch import STRATS as _FS
+        rs = [r for r in fv3 if r["strat"] == key]
+        out.append({"key": key, "name": _FS[key]["name"], "market": "Weather" if key == "weather_no_24" else "Weather, Economics, Entertainment",
+                    "description": desc,
+                    "rows": [{"pnl": r["pnl"] / r["size"], "cost": r["price"] + r["fee"] / r["size"], "cluster": r["event"], "ts": r["close_ts"]}
+                             for r in rs if r["status"] == "settled" and r["pnl"] is not None and r["size"]],
+                    "open": sum(1 for r in rs if r["status"] == "open")})
     fl = q("SELECT event, price, fee, pnl, close_ts, status FROM flow_picks")
     out.append({"key": "flow_weather", "name": "Weather: follow large first-hour trades", "market": "New weather markets (first hour)",
                 "description": "A single trade of 100+ contracts in a new weather market's first hour; the same side is bought at the real ask within 10 minutes "
