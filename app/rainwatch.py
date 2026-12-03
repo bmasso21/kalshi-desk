@@ -14,15 +14,16 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 import threading
 import time
 
-from .finalwatch import order_fee
 from .sports import ensure_schema
 from .studies import RAIN_RULE, RAIN_STATIONS, iem_precip_multi
 from .weather import day_window
 
+TAKER = 0.07
 SERIES = "KXRAIN"
 MIN_RAIN = 0.01
 MAX_PRICE = 0.97
@@ -37,6 +38,11 @@ CREATE TABLE IF NOT EXISTS rain_picks (id INTEGER PRIMARY KEY AUTOINCREMENT, ts 
     first_rain_ts REAL, price REAL, size REAL, offered REAL, fee REAL, close_ts REAL, status TEXT DEFAULT 'open', result TEXT, pnl REAL,
     settled_ts REAL);
 """
+
+
+def order_fee(price: float, n: float) -> float:
+    """Kalshi's taker fee on one order: 7% x contracts x P x (1-P), rounded UP to the cent."""
+    return math.ceil(round(TAKER * n * price * (1 - price) * 100, 6)) / 100
 
 
 def fnum(v):

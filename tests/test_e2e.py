@@ -69,8 +69,10 @@ def run(keytype: str):
     check("page: five sections with a Home landing page and an environment strip",
           all(f'data-t="{t}"' in pg for t in ("home", "markets", "portfolio", "strategies", "settings")) and 'id="envBar"' in pg
           and 'id="t-home"' in pg and "go('home')" in pg and 'data-t="ledger"' not in pg)
-    check("page: every old tab is still reachable as a sub-page", all(f"'{t}'" in pg for t in ("scanner", "ledger", "clv", "rewards", "weather", "research"))
-          and all(f'id="t-{t}"' in pg for t in ("scanner", "markets", "rewards", "portfolio", "ledger", "clv", "weather", "research", "settings")))
+    check("page: every kept tab is reachable as a sub-page (the parked weather tab was removed in 3.37.0)",
+          all(f"'{t}'" in pg for t in ("scanner", "ledger", "clv", "rewards", "research", "fav"))
+          and all(f'id="t-{t}"' in pg for t in ("scanner", "markets", "rewards", "portfolio", "ledger", "clv", "research", "settings", "fav"))
+          and 'id="t-weather"' not in pg)
     check("page: settings are grouped and scaled limits are locked", all(f'data-g="{g}"' in pg for g in ("conn", "limits", "strat", "alerts", "maint"))
           and "set by scaling" in pg and 'id="saveBar"' in pg)
     for i in range(60):

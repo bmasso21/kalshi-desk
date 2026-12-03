@@ -63,15 +63,14 @@ def main():
     wdb = app.state.wdb
     c = TestClient(app, raise_server_exceptions=False)
     HD = {"X-Desk-Token": c.get("/api/session").json()["token"]}
-    for i in range(3):          # a few settled cushion paper buys, one still open
-        wdb.execute("INSERT INTO gw_picks(ts, series, ticker, close_ts, check_min, strike, level, gap, side, ask, bid, last, fee, status, pnl) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (i, "KXGOLDH", f"G{i}", 3600.0 * (i + 1), 30, 1, 1, 20, "yes", .95, .94, None, .003,
-                                                            "settled" if i < 2 else "open", .047 if i < 2 else None))
     r = c.get("/api/scoreboard", headers=HD)
     j = r.json()
     st = {x["key"]: x for x in j["strategies"]}
-    check("scoreboard lists every paper strategy with its verdict", r.status_code == 200 and {"sports_edge", "sports_lean", "gold_cushion15", "gold_fv"} <= set(st)
-          and st["gold_cushion15"]["score"]["trades"] == 2 and st["gold_cushion15"]["open"] == 1 and st["gold_cushion15"]["verdict"]["status"] == "retired", r.text[:300])   # retired 19 Nov 2026; its trades stay on the board
+    check("scoreboard lists every paper strategy with its verdict; removed ones keep their frozen final record as retired",
+          r.status_code == 200 and {"sports_edge", "gas_yes", "fav_24", "sports_lean", "gold_cushion15", "gold_fv", "props_maker", "gas_no", "sports_final"} <= set(st)
+          and st["gold_cushion15"]["score"]["trades"] == 406 and st["gold_cushion15"]["score"]["pnl"] == -3.98
+          and all(st[k]["verdict"]["status"] == "retired" for k in ("sports_lean", "gold_cushion15", "gold_fv", "props_maker", "gas_no", "sports_final"))
+          and st["sports_edge"]["verdict"]["status"] == "collecting", r.text[:300])
     check("automatic live trading starts OFF with $0 limits, and the page says the executor is not built",
           j["autolive"]["enabled"] is False and j["autolive"]["total_cap"] == 0 and j["autolive"]["executor_built"] is False)
     r = c.post("/api/autolive", headers=HD, json={"enabled": True})
@@ -91,6 +90,19 @@ def main():
     r = c.post("/api/autolive", headers=HD, json={"total_cap": -5})
     check("negative amounts are refused", r.status_code == 400)
     check("the environment is untouched by any of this", cfg.env == "demo")
+    import threading
+    import time as _t
+    held = threading.Event()
+
+    def hold():
+        with wdb.lock:                      # a background writer busy for 2 s (collector backfill, a tracker)
+            held.set()
+            _t.sleep(2)
+    threading.Thread(target=hold, daemon=True).start()
+    held.wait(2)
+    t0 = _t.time()
+    r = c.get("/api/scoreboard", headers=HD)
+    check("page reads do not wait behind a busy writer (separate read connection, WAL)", r.status_code == 200 and _t.time() - t0 < 1.0, round(_t.time() - t0, 2))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)
 

@@ -97,6 +97,7 @@ class WarehouseDB:
     def __init__(self, path: Path | str):
         self.path = str(path)
         self.lock = threading.Lock()
+        self._local = threading.local()
         self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
@@ -115,9 +116,22 @@ class WarehouseDB:
             self.conn.commit()
             return cur.rowcount
 
+    def _reader(self) -> sqlite3.Connection:
+        """One read connection per thread. In WAL mode readers never wait for the writer (or each other), so a page
+        load is no longer queued behind the collector's and the trackers' writes on the shared connection."""
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA query_only=1")
+            self._local.conn = c
+        return c
+
     def query(self, sql, args=()) -> list[dict]:
-        with self.lock:
-            return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+        if self.path == ":memory:":
+            with self.lock:
+                return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+        return [dict(r) for r in self._reader().execute(sql, args).fetchall()]
 
     def get(self, k, default=None):
         r = self.query("SELECT v FROM wh_state WHERE k=?", (k,))

@@ -399,21 +399,20 @@ def main():
     app = create_app(cfg, DB(Path(tmp) / "desk.db"), start_engine=False)
     c = TestClient(app)
     tok = c.get("/api/session").json()["token"]
-    j = c.get("/api/weather").json()
-    check("API /api/weather: status + series map", "collector" in j and j["series"]["KXHIGHCHI"]["cli"] == "MDW", list(j))
-    b = c.get("/api/weather/board?days=2").json()
-    check("API board responds (no open events in synthetic past world)", b["events"] == [] and "note" in b)
-    check("API eval needs the CSRF token", c.post("/api/weather/eval").status_code in (401, 403))
-    check("version 3.36.0", c.get("/api/session").status_code == 200 and __import__("app").__version__ == "3.36.0")
+    check("the parked weather model is unwired: its pages are gone (3.37.0)", c.get("/api/weather").status_code == 404
+          and c.get("/api/weather/board?days=2").status_code == 404 and not hasattr(app.state.engine, "weather"))
+    check("version 3.37.0", c.get("/api/session").status_code == 200 and __import__("app").__version__ == "3.37.0")
     tr = {t["key"]: t for t in c.get("/api/trackers").json()["trackers"]}
-    check("API /api/trackers: one line per paper tracker; the retired gold watch is reported as off so the Home page hides it",
-          set(tr) == {"sports", "fed", "gas", "mentions", "props", "poly", "arb", "flow", "final", "rain", "favorites", "rfq", "gold"} and tr["gold"]["on"] is False and tr["gas"]["on"] is True
+    check("API /api/trackers: one line per running paper tracker; removed ones (props, games decided, gold) are gone",
+          set(tr) == {"sports", "fed", "gas", "mentions", "poly", "arb", "flow", "rain", "favorites", "rfq"} and tr["gas"]["on"] is True
           and tr["favorites"]["on"] is True
           and all(set(t) >= {"name", "last", "error", "note", "running"} for t in tr.values()), tr)
     page = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    check("page: retired and parked things are hidden unless asked for; arbitrage has its own tab",
-          "body:not(.showparked) .parked{display:none!important}" in page and page.count('class="card parked"') == 3
-          and "PARKED_TABS=new Set(['weather','final','props'])" in page and '<section id="t-arb"' in page and "['arb','Arbitrage']" in page)
+    check("page: removed tabs and cards are gone; the one parked card stays hidden unless asked for; arbitrage has its own tab",
+          "body:not(.showparked) .parked{display:none!important}" in page and page.count('class="card parked"') == 1
+          and not any(x in page for x in ('<section id="t-weather"', '<section id="t-props"', '<section id="t-final"', "/api/gapwatch", "/api/goldfv/live",
+                                          "/api/weather", "/api/props", "/api/final"))
+          and '<section id="t-arb"' in page and "['arb','Arbitrage']" in page)
     check("weather collection never places orders", not app.state.engine.db.query("SELECT 1 FROM orders_log LIMIT 1"))
     del tok
 

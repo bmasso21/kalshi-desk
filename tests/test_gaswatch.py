@@ -122,8 +122,9 @@ def main():
     check("status: YES and NO results kept apart", s["by_side"]["no"]["settled"] + s["by_side"]["yes"]["settled"] == len(want)
           and s["by_side"]["no"]["won"] == s["by_side"]["no"]["settled"] and s["by_side"]["yes"]["won"] == 0, s["by_side"])
     rows = {x["key"]: x for x in SB.board(wdb)["strategies"]}
-    check("the scoreboard scores gas NO and gas YES as two strategies", rows["gas_no"]["score"]["trades"] == s["by_side"]["no"]["settled"]
-          and rows["gas_yes"]["score"].get("trades", 0) == s["by_side"]["yes"]["settled"], (rows["gas_no"]["score"], rows["gas_yes"]["score"]))
+    check("the scoreboard scores gas YES live; gas NO shows its frozen final record (retired)", rows["gas_no"]["verdict"]["status"] == "retired"
+          and rows["gas_no"]["score"]["trades"] == 32 and rows["gas_yes"]["score"].get("trades", 0) == s["by_side"]["yes"]["settled"],
+          (rows["gas_no"]["score"], rows["gas_yes"]["score"]))
     check("the client it is given has no order methods", not any(hasattr(k, a) for a in ("create_order", "cancel_order")))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)

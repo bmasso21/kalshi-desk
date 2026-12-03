@@ -77,37 +77,19 @@ def sources(wdb) -> list[dict]:
         except Exception:
             return []                                       # a table that does not exist yet = no trades yet
     fv = q("SELECT tier, sport, price, fee, pnl, commence_ts, ts, status FROM fv_picks2")
-    for tier, label, desc in (("edge", "Sports: 2c+ under sportsbook fair", "Kalshi priced 2c+ below the de-vigged sportsbook consensus, bought before the game"),
-                              ("lean", "Sports: at/under sportsbook fair", "Kalshi at or below the sportsbook consensus (favourites/near-even, 30c+)")):
+    for tier, label, desc in (("edge", "Sports: 2c+ under sportsbook fair", "Kalshi priced 2c+ below the de-vigged sportsbook consensus, bought before the game"),):
         rs = [r for r in fv if r["tier"] == tier]
         out.append({"key": f"sports_{tier}", "name": label, "description": desc, "market": "Sports (NFL, college football, NBA, NHL)",
                     "rows": [{"pnl": r["pnl"], "cost": r["price"] + (r["fee"] or 0), "cluster": r["commence_ts"], "ts": r["commence_ts"]}
                              for r in rs if r["status"] == "settled" and r["pnl"] is not None],
                     "open": sum(1 for r in rs if r["status"] == "open")})
-    gw = q("SELECT ticker, side, check_min, gap, ask, fee, pnl, close_ts, status FROM gw_picks")
-    first = {}
-    for r in sorted(gw, key=lambda r: -r["check_min"]):
-        if r["gap"] >= 15:
-            first.setdefault((r["ticker"], r["side"]), r)
-    out.append({"key": "gold_cushion15", "name": "Gold hourly: $15+ cushion", "description": "Favoured side when gold sits $15+ past the strike, at the real ask",
-                "market": "Hourly gold (KXGOLDH)",
-                "rows": [{"pnl": r["pnl"], "cost": r["ask"] + r["fee"], "cluster": r["close_ts"], "ts": r["close_ts"]} for r in first.values() if r["status"] == "settled"],
-                "open": sum(1 for r in first.values() if r["status"] == "open")})
-    gf = q("SELECT ticker, side, check_min, ask, fee, pnl, close_ts, status FROM gw_fv_picks")
-    ff = {}
-    for r in sorted(gf, key=lambda r: -r["check_min"]):
-        ff.setdefault((r["ticker"], r["side"]), r)
-    out.append({"key": "gold_fv", "name": "Gold hourly: 2c+ under model fair", "description": "Live gold model, 30-60 min before the close, 20-80c, at the real ask",
-                "market": "Hourly gold (KXGOLDH)",
-                "rows": [{"pnl": r["pnl"], "cost": r["ask"] + r["fee"], "cluster": r["close_ts"], "ts": r["close_ts"]} for r in ff.values() if r["status"] == "settled"],
-                "open": sum(1 for r in ff.values() if r["status"] == "open")})
     fd = q("SELECT event, price, fee, pnl, settled_ts, status FROM fed_picks")
     out.append({"key": "fed", "name": "Fed decisions: 3c+ under futures-implied odds", "description": "Kalshi's FOMC outcome odds vs 30-day fed funds futures (FedWatch method)",
                 "market": "Fed decisions (KXFEDDECISION)",
                 "rows": [{"pnl": r["pnl"], "cost": r["price"] + r["fee"], "cluster": r["event"], "ts": r["settled_ts"]} for r in fd if r["status"] == "settled" and r["pnl"] is not None],
                 "open": sum(1 for r in fd if r["status"] == "open")})
     gp = q("SELECT side, day, close_ts, price, fee, pnl, status FROM gas_picks")
-    for sd, label in (("no", "Gas daily: NO 5c+ under trend model"), ("yes", "Gas daily: YES 5c+ under trend model")):
+    for sd, label in (("yes", "Gas daily: YES 5c+ under trend model"),):
         rs = [r for r in gp if r["side"] == sd]
         out.append({"key": f"gas_{sd}", "name": label, "market": "Daily gas price (KXAAAGASD)",
                     "description": "Tomorrow's AAA figure from the last 3 days' trend; bought 8am-6pm ET at the real ask, 20-95c. "
@@ -125,13 +107,6 @@ def sources(wdb) -> list[dict]:
         out.append({"key": key, "name": name, "market": market, "description": desc,
                     "rows": [{"pnl": r["pnl"], "cost": r["price"] + r["fee"], "cluster": r["event"], "ts": r["start_ts"]} for r in pp if r["status"] == "settled" and r["pnl"] is not None],
                     "open": sum(1 for r in pp if r["status"] == "open")})
-    fp = q("SELECT event, price, size, fee, pnl, settled_ts, ts, status FROM final_picks")
-    out.append({"key": "sports_final", "name": "Games already decided: buy the winner after the final", "market": "NBA, NFL, NHL, college game winners",
-                "description": "When ESPN shows a game final and Kalshi still offers the winner at 99c or less, 100 contracts are bought on paper "
-                               "(fee rounded up to the cent on the order). Scored per contract",
-                "rows": [{"pnl": r["pnl"] / r["size"], "cost": r["price"] + r["fee"] / r["size"], "cluster": r["event"], "ts": r["settled_ts"] or r["ts"]}
-                         for r in fp if r["status"] == "settled" and r["pnl"] is not None and r["size"]],
-                "open": sum(1 for r in fp if r["status"] == "open")})
     rp = q("SELECT event, price, size, fee, pnl, settled_ts, ts, status FROM rain_picks")
     out.append({"key": "rain_observed", "name": "Rain: YES after the station reports rain", "market": "Daily rain (KXRAIN)",
                 "description": "Once a city's official station reports 0.01 in or more today (after the first hour), YES is bought on paper at the real "
@@ -164,13 +139,6 @@ def sources(wdb) -> list[dict]:
                                "Each trade is one filled order (up to 10 contracts)",
                 "rows": [{"pnl": r["pnl"], "cost": r["filled"] * r["price"], "cluster": r["event"], "ts": r["close_ts"]} for r in mo if r["status"] == "filled" and r["pnl"] is not None],
                 "open": sum(1 for r in mo if r["status"] == "resting")})
-    po = q("SELECT event, price, filled, pnl, close_ts, status FROM prop_orders2")
-    out.append({"key": "props_maker", "name": "Player props: resting bids, back of the queue", "market": "NBA and NFL player props",
-                "description": "One resting bid per side at the best bid, placed 30 min to 24 h before the game and pulled at the start (ESPN), filled only by real trades "
-                               "after the queue ahead; held to settlement. Each trade is one filled order (up to 10 contracts). (The first version, left up during "
-                               "the game, lost $2,343 and was retired)",
-                "rows": [{"pnl": r["pnl"], "cost": r["filled"] * r["price"], "cluster": r["event"], "ts": r["close_ts"]} for r in po if r["status"] == "filled" and r["pnl"] is not None],
-                "open": sum(1 for r in po if r["status"] == "resting")})
     ar = q("SELECT kind, event, cost, pnl_real, settled_ts, status, locked FROM arb_opps")
     for kinds, key, label, desc in ((("no_basket", "ladder"), "arb_locked", "Arbitrage: locked (NO baskets, ladders)",
                                      "Kalshi priced against itself: every outcome pays at least the cost after fees, confirmed at live order-book prices"),
@@ -183,12 +151,28 @@ def sources(wdb) -> list[dict]:
     return out
 
 
-RETIRED = {"gas_no": "retired 2 Dec: 25 settled, 10 won, -$5.12 (-34% on stake), t -1.99 (the YES side keeps running)",
-           "props_maker": "retired 2 Dec: 963 filled orders over 101 games, -$31.52 on $5,419 staked, t -0.25; the backtest without look-ahead found no edge at the asking price either",
-           "gold_fv": "retired 18 Nov: -25% on 51 paper buys (the free live gold price is too noisy)",
-           "sports_final": "retired 25 Nov: 93 games seen final, the winner was never offered below $1 (or Kalshi had already closed)",
-           "sports_lean": "retired 24 Nov: 41 settled, 13 won, -$5.69 (-30% on stake), t -2.07 over 29 games",
-           "gold_cushion15": "retired 19 Nov: 339 of 353 won yet lost $5.14 (the rare miss costs more than the many small wins pay)"}
+# Strategies removed from the app (3.37.0): their final paper record, frozen. The code that ran them is gone.
+RETIRED_FINAL = [
+    {"key": "props_maker", "name": "Player props: resting bids, back of the queue", "market": "NBA and NFL player props",
+     "score": {"trades": 1072, "events": 115, "wins": 600, "pnl": -89.08, "staked": 6075.39, "return_pct": -1.47, "per_trade_c": -8.31, "t": -0.62},
+     "note": "retired 2 Dec 2026, removed 3 Dec: final 1,072 filled orders over 115 games, -$89.08 on $6,075, t -0.62; no edge at the asking price either"},
+    {"key": "gold_cushion15", "name": "Gold hourly: $15+ cushion", "market": "Hourly gold (KXGOLDH)",
+     "score": {"trades": 406, "events": 42, "wins": 392, "pnl": -3.98, "staked": 395.98, "return_pct": -1.01, "per_trade_c": -0.98, "t": -0.53},
+     "note": "retired 19 Nov 2026: 392 of 406 won yet lost $3.98 (the rare miss costs more than the many small wins pay)"},
+    {"key": "gold_fv", "name": "Gold hourly: 2c+ under model fair", "market": "Hourly gold (KXGOLDH)",
+     "score": {"trades": 64, "events": 13, "wins": 25, "pnl": -5.54, "staked": 30.54, "return_pct": -18.13, "per_trade_c": -8.65, "t": -0.73},
+     "note": "retired 18 Nov 2026: -18% on 64 paper buys (the free live gold price is too noisy)"},
+    {"key": "sports_lean", "name": "Sports: at/under sportsbook fair", "market": "Sports (NFL, college football, NBA, NHL)",
+     "score": {"trades": 52, "events": 35, "wins": 17, "pnl": -7.03, "staked": 24.03, "return_pct": -29.24, "per_trade_c": -13.51, "t": -2.35},
+     "note": "retired 24 Nov 2026: 52 settled, 17 won, -$7.03 (-29% on stake), t -2.35"},
+    {"key": "gas_no", "name": "Gas daily: NO 5c+ under trend model", "market": "Daily gas price (KXAAAGASD)",
+     "score": {"trades": 32, "events": 10, "wins": 15, "pnl": -4.24, "staked": 19.24, "return_pct": -22.05, "per_trade_c": -13.26, "t": -1.18},
+     "note": "retired 2 Dec 2026: 32 settled, 15 won, -$4.24 (-22% on stake), t -1.18 (the YES side keeps running)"},
+    {"key": "sports_final", "name": "Games already decided: buy the winner after the final", "market": "NBA, NFL, NHL, college game winners",
+     "score": {"trades": 0, "events": 0},
+     "note": "retired 25 Nov 2026: 93 games seen final, the winner was never offered below $1 (or Kalshi had already closed)"},
+]
+RETIRED = {r["key"]: r["note"] for r in RETIRED_FINAL}
 
 
 def board(wdb, bar: dict | None = None, mm_reports: list | None = None) -> dict:
@@ -199,6 +183,10 @@ def board(wdb, bar: dict | None = None, mm_reports: list | None = None) -> dict:
         if s["key"] in RETIRED:
             v = {"status": "retired", "progress_pct": None, "rules": [{"rule": "retired", "ok": False, "detail": RETIRED[s["key"]]}]}
         strategies.append({**s, "kind": "pick", "score": sc, "verdict": v})
+    for r in RETIRED_FINAL:
+        strategies.append({"key": r["key"], "name": r["name"], "market": r["market"], "description": "Removed from the app; final paper record",
+                           "kind": "pick", "open": 0, "score": dict(r["score"]),
+                           "verdict": {"status": "retired", "progress_pct": None, "rules": [{"rule": "retired", "ok": False, "detail": r["note"]}]}})
     for rp in mm_reports or []:                             # market-making / resting-order paper runs keep their own verdict
         if rp.get("status") != "running":
             continue                                        # stopped runs (e.g. #7, #10, #11 after failing) drop off the board

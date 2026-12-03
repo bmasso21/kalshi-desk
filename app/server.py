@@ -38,9 +38,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
     wdb = WarehouseDB(Path(cfg.data.get("warehouse_dir") or cfg.path.parent) / "warehouse.db")   # warehouse_dir: set by a data move
     eng.warehouse = Warehouse(eng, wdb)
     eng.feed.listeners.append(eng.warehouse.on_feed)
-    from .weather import WxCollector, WxModel, WxStore
-    from .weather import board as wx_board
-    wx_store = WxStore(wdb)
     from .sports import BudgetExceeded, OddsPapi
     from .sports import Study
     from .sports import discover as sp_discover
@@ -50,23 +47,11 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
     from .fairvalue import FairValue
     fairvalue = FairValue(lambda: cfg.data.get("sports") or {}, wdb,
                           KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
-    from .gapwatch import GapWatch
-    from .goldlive import GoldLive
-    goldlive = GoldLive(KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
-    gapwatch = GapWatch(lambda: cfg.data.get("gapwatch") or {}, wdb,
-                        KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]), fv=goldlive)
-    eng.weather = WxCollector(eng, wx_store)
     from .maintenance import Maintenance
     maint = Maintenance(eng, wdb)
     from . import mm as mmod
     mm_scanner = mmod.Scanner(wdb, client=KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
     mm_shadow = mmod.Shadow(wdb, client=KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
-    wx_model: dict = {"m": None, "ts": 0.0}
-
-    def weather_model():
-        if wx_model["m"] is None or time.time() - wx_model["ts"] > 600:
-            wx_model["m"], wx_model["ts"] = WxModel(wx_store), time.time()
-        return wx_model["m"]
     bt = Backtester(wdb)
     from .studies import KINDS as STUDY_KINDS, Studies
     from . import studies as studies_mod
@@ -90,9 +75,7 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
         if start_engine:
             eng.start()
             eng.warehouse.start()
-            eng.weather.start()
             fairvalue.start()
-            gapwatch.start()
             maint.start()
             try:
                 mm_shadow.resume()
@@ -106,7 +89,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
     def _stop():
         maint.stop()
         mm_shadow.shutdown()
-        eng.weather.stop()
         eng.warehouse.stop()
         eng.stop()
 
@@ -636,36 +618,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
         eng.warehouse.trigger(restart=bool(restart))
         return {"ok": True, "restart": bool(restart)}
 
-    # ------------------------------------------------------------- weather --
-    @app.get("/api/weather")
-    def weather_status():
-        return {"collector": eng.weather.status(), "series": wx_store.series_map(), "eval": wdb.get("wx_eval")}
-
-    @app.post("/api/weather/sync")
-    def weather_sync():
-        eng.weather.trigger()
-        return {"ok": True}
-
-    @app.get("/api/weather/board")
-    def weather_board(days: int = 1):
-        return {"events": wx_board(wdb, weather_model(), max_days_ahead=max(0, min(2, days))),
-                "model_built": wx_model["ts"], "note": "Quotes are the latest hourly candle from production public data."}
-
-    @app.post("/api/weather/eval")
-    def weather_eval():
-        cur = wdb.get("wx_eval") or {}
-        if cur.get("status") == "running" and time.time() - (cur.get("started") or 0) < 3 * 3600:
-            raise HTTPException(409, "an evaluation is already running")
-        import os
-        import subprocess
-        import sys
-        wdb.put("wx_eval", {"status": "running", "started": time.time()})
-        kw = {"cwd": str(Path(__file__).resolve().parent.parent), "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        if os.name == "nt":
-            kw["creationflags"] = 0x00004000 | 0x08000000
-        app.state.wx_eval_proc = subprocess.Popen([sys.executable, "-m", "app.weather", "--db", wdb.path, "--eval", "--store"], **kw)
-        return {"ok": True}
-
     # -------------------------------------------------------------- sports --
     @app.get("/api/sports")
     def sports_status():
@@ -917,7 +869,7 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
     # ------------------------------------------------- market making (2.3) --
     # Paper-test reports are built in the background and served from the last finished build: building one waits on
     # the polling loop and reads a lot of history, which used to make this request (and the Home page) hang.
-    mm_cache: dict = {"ts": 0.0, "r": None, "busy": None, "final": {}, "took": None}
+    mm_cache: dict = {"ts": 0.0, "r": None, "busy": None, "final": {}, "took": None, "want_history": False}
 
     app.state.mm_cache = mm_cache
     app.state.studies = studies
@@ -929,6 +881,10 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
             out = []
             for row in sorted(wdb.query("SELECT id, status FROM mm_runs ORDER BY id DESC LIMIT 40"), key=lambda r_: r_["id"]):
                 i = row["id"]
+                if i not in live_ids and row["status"] == "running":
+                    pass                            # marked running but not polled (e.g. right after a restart): rebuild below
+                elif i not in live_ids and not mm_cache["want_history"]:
+                    continue                        # stopped runs: built only when the past runs are asked for (3.37.0)
                 if i in live_ids:
                     x = mmod.report(wdb, i, live=mm_shadow)
                 else:                               # finished runs never change: build their report once
@@ -958,17 +914,23 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
             th.join(timeout=wait)                       # fast builds are returned fresh; slow ones finish in the background
 
     @app.get("/api/mm")
-    def mm_status():
+    def mm_status(history: int = 0):
+        """Paper market-making status. Reports cover running runs only; the stopped runs' results (all 19 to 3 Dec 2026
+        failed) are built and returned only with ?history=1, so the Home page no longer waits on them."""
         sc = mm_scanner.latest()
+        if history and not mm_cache["want_history"]:
+            mm_cache["want_history"] = True
+            mm_cache["ts"] = 0
         if time.time() - mm_cache["ts"] > 60 or mm_cache["r"] is None:
             _mm_refresh()
-        reps = mm_cache["r"] or []
+        reps = [x for x in (mm_cache["r"] or []) if history or x.get("status") == "running"]
         live_reps = [x for x in reps if x.get("status") == "running"]
         return {"scan": sc, "scan_running": mm_scanner.running, "shadow": mm_shadow.status(), "reports": reps,
                 "reports_pending": mm_cache["r"] is None, "reports_refreshing": mm_cache["busy"] is not None or mm_cache["ts"] == 0,
                 "reports_age": round(time.time() - mm_cache["ts"]) if mm_cache["ts"] else None, "reports_took": mm_cache["took"],
                 "report": (live_reps or reps)[-1] if reps else None,
-                "runs": wdb.query("SELECT id, ts, status, stopped_ts, note, scan_id, params FROM mm_runs ORDER BY id DESC LIMIT 30")}
+                "past_runs": wdb.query("SELECT COUNT(*) n FROM mm_runs WHERE status != 'running'")[0]["n"],
+                "runs": wdb.query("SELECT id, ts, status, stopped_ts, note, scan_id, params FROM mm_runs ORDER BY id DESC LIMIT 30") if history else []}
 
     @app.post("/api/mm/scan")
     def mm_scan():
@@ -1243,10 +1205,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
         db.audit("prod_history_read", f"days={days} prefix={prefix[:40]} fills={out.get('fills_read')}")
         return out
 
-    @app.get("/api/gapwatch")
-    def gapwatch_status():
-        return gapwatch.status()
-
     from .fedwatch import FedWatch
     fed = FedWatch(lambda: cfg.data.get("fed") or {}, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
     if start_engine:
@@ -1309,22 +1267,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
         except Exception as e:
             raise HTTPException(502, f"Mentions check failed: {e}"[:300])
 
-    from .propsmaker import PropsMaker
-    propsm = PropsMaker(lambda: cfg.data.get("props") or {}, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
-    if start_engine:
-        propsm.start()
-
-    @app.get("/api/props")
-    def props_view():
-        return propsm.status()
-
-    @app.post("/api/props/scan")
-    def props_scan_now():
-        try:
-            return propsm.scan()
-        except Exception as e:
-            raise HTTPException(502, f"Props check failed: {e}"[:300])
-
     from .polywatch import PolyWatch
     polyw = PolyWatch(lambda: cfg.data.get("poly") or {}, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
     if start_engine:
@@ -1367,15 +1309,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
     def flow_view():
         return floww.status()
 
-    from .finalwatch import FinalWatch
-    finalw = FinalWatch(lambda: cfg.data.get("final") or {}, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
-    if start_engine:
-        finalw.start()
-
-    @app.get("/api/final")
-    def final_view():
-        return finalw.status()
-
     from .rainwatch import RainWatch
     rainw = RainWatch(lambda: cfg.data.get("rain") or {}, wdb, KalshiClient(cfg.data.get("warehouse", {}).get("base_url_override") or BASE_URLS["prod"]))
     if start_engine:
@@ -1410,15 +1343,12 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
                 ("fed", "Fed decisions", fed.state, "last", bool(fed.opt("fed_enabled", True))),
                 ("gas", "Gas prices", gasw.state, "last", bool(gasw.opt("gas_enabled", True))),
                 ("mentions", "Mentions", mentions.state, "last", mentions.enabled()),
-                ("props", "Player props", propsm.state, "last", propsm.enabled()),
                 ("poly", "Polymarket gap", polyw.state, "last", bool(polyw.opt("poly_enabled", True))),
                 ("arb", "Arbitrage", arb.state, "last_scan", bool(arb.opt("arb_enabled", True))),
                 ("flow", "Early flow", floww.state, "last", bool(floww.opt("flow_enabled", True))),
-                ("final", "Games decided", finalw.state, "last", bool(finalw.opt("final_enabled", False))),
                 ("rain", "Rain observed", rainw.state, "last", bool(rainw.opt("rain_enabled", True))),
                 ("favorites", "Favourites", favw.state, "last", bool(favw.opt("fav_enabled", True))),
-                ("rfq", "Combo requests log", rfql.state, "last", bool(rfql.opt("enabled", True))),
-                ("gold", "Gold watch", gapwatch.state, "last_check", bool(gapwatch.enabled))]
+                ("rfq", "Combo requests log", rfql.state, "last", bool(rfql.opt("enabled", True)))]
         return {"trackers": [{"key": k, "name": n, "on": on, "last": st.get(f), "running": bool(st.get("running")),
                               "error": st.get("error"), "note": st.get("note") or ""} for k, n, st, f, on in rows]}
 
@@ -1490,24 +1420,6 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
         cfg.save()
         db.audit("autolive", json.dumps(cfg.data["autolive"]))
         return {"ok": True, "autolive": _autolive()}
-
-    @app.get("/api/goldfv/live")
-    def goldfv_live():
-        """Every strike of the next hourly gold close: the model's fair chance from live gold vs Kalshi's real bid/ask (read-only)."""
-        try:
-            return goldlive.board()
-        except Exception as e:
-            raise HTTPException(502, f"live gold price unavailable: {e}"[:300])
-
-    @app.post("/api/gapwatch/check")
-    def gapwatch_check():
-        """Read the ladder for the next close right now (paper only; recorded under the minutes actually left)."""
-        now = time.time()
-        close = math.ceil(now / 3600) * 3600
-        mins = int((close - now) // 60)
-        out = {s: gapwatch.check(s, close, mins, now) for s in gapwatch.series()}
-        gapwatch.settle(now)
-        return {"close": close, "minutes_left": mins, "results": out}
 
     @app.get("/api/research/gap")
     def research_gap(series: str = "KXGOLDH", mine_days: float = 0):
