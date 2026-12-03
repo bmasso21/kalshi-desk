@@ -311,7 +311,7 @@ const TABS={home:[['home','Overview']],markets:[['markets','Browse'],['scanner',
   settings:[['settings:conn','Connection'],['settings:limits','Limits & safety'],['settings:strat','Strategies'],['settings:alerts','Alerts'],['settings:maint','Maintenance']]};
 let TOP='home',SUBSEL={},SGRP='conn',SET_LOADED=false;
 // Parked and retired things (weather, gold, the 15-minute replay, retired strategies) are hidden unless asked for.
-const PARKED_TABS=new Set(['weather','final']);let SHOWP=false;try{SHOWP=localStorage.getItem('kd_showparked')==='1'}catch(e){}
+const PARKED_TABS=new Set(['weather','final','props']);let SHOWP=false;try{SHOWP=localStorage.getItem('kd_showparked')==='1'}catch(e){}
 function parkLabel(){document.body.classList.toggle('showparked',SHOWP);document.querySelectorAll('.parkLink').forEach(a=>a.textContent=SHOWP?'Hide retired and parked':'Show retired and parked')}
 function toggleParked(){SHOWP=!SHOWP;try{localStorage.setItem('kd_showparked',SHOWP?'1':'0')}catch(e){}parkLabel();go(TOP)}
 function go(top,sub){TOP=top;const subs=TABS[top].filter(([k])=>SHOWP||!PARKED_TABS.has(k));sub=sub||SUBSEL[top]||subs[0][0];if(!subs.some(([k])=>k===sub))sub=subs[0][0];SUBSEL[top]=sub;parkLabel();

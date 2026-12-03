@@ -54,6 +54,7 @@ def schedule(js: dict) -> list[dict]:
 class PropsMaker(MentionsPaper):
     TABLE = "prop_orders2"
     CATEGORY = "player-prop"
+    ENABLED_DEFAULT = False          # retired 2 Dec 2026: 963 filled orders over 101 games, -$31.52 on $5,419, t -0.25
 
     def __init__(self, cfg_getter, wdb, kalshi_client, session=None):
         super().__init__(cfg_getter, wdb, kalshi_client)

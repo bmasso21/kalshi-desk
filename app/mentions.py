@@ -165,6 +165,11 @@ class MentionsPaper:
                                                      f"{placed} resting bids placed on paper, {done} settled")
         return {"markets": len(new), "placed": placed, "settled": done}
 
+    ENABLED_DEFAULT = True
+
+    def enabled(self) -> bool:
+        return bool(self.opt("mentions_enabled", self.ENABLED_DEFAULT))
+
     def stop_time(self, m: dict, event: str, end: float, now: float) -> float | None:
         """When the resting bid is pulled, or None to leave the market alone: Mentions markets ending in 1-24 h, pulled
         one hour before the end."""
@@ -235,7 +240,7 @@ class MentionsPaper:
     def loop(self):
         self._stop.wait(240)
         while not self._stop.is_set():
-            if self.opt("mentions_enabled", True):
+            if self.enabled():
                 try:
                     self.state["running"] = True
                     self.scan()

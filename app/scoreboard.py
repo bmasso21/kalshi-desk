@@ -170,7 +170,9 @@ def sources(wdb) -> list[dict]:
     return out
 
 
-RETIRED = {"gold_fv": "retired 18 Nov: -25% on 51 paper buys (the free live gold price is too noisy)",
+RETIRED = {"gas_no": "retired 2 Dec: 25 settled, 10 won, -$5.12 (-34% on stake), t -1.99 (the YES side keeps running)",
+           "props_maker": "retired 2 Dec: 963 filled orders over 101 games, -$31.52 on $5,419 staked, t -0.25; the backtest without look-ahead found no edge at the asking price either",
+           "gold_fv": "retired 18 Nov: -25% on 51 paper buys (the free live gold price is too noisy)",
            "sports_final": "retired 25 Nov: 93 games seen final, the winner was never offered below $1 (or Kalshi had already closed)",
            "sports_lean": "retired 24 Nov: 41 settled, 13 won, -$5.69 (-30% on stake), t -2.07 over 29 games",
            "gold_cushion15": "retired 19 Nov: 339 of 353 won yet lost $5.14 (the rare miss costs more than the many small wins pay)"}

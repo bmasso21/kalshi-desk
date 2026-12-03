@@ -178,6 +178,8 @@ def main():
     vs = {r["ticker"][-4:]: r["status"] for r in vdb.query("SELECT ticker, status FROM prop_orders2")}
     check("the bids 3.34.3 placed on games already in progress are voided; earlier pre-game bids on the same game are kept",
           vs == {"X-10": "void", "Y-10": "resting"}, vs)
+    check("retired 2 Dec: off unless switched back on; Mentions stays on", not P.PropsMaker(lambda: {}, wdb, k, session=Ses()).enabled()
+          and P.PropsMaker(lambda: {"mentions_enabled": True}, wdb, k, session=Ses()).enabled())
     check("the client it is given has no order methods", not any(hasattr(k, a) for a in ("create_order", "cancel_order")))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)

@@ -64,7 +64,7 @@ def main():
 
     k = K()
     wdb = WarehouseDB(Path(tempfile.mkdtemp()) / "w.db")
-    gw = GW.GasWatch(lambda: {}, wdb, k)
+    gw = GW.GasWatch(lambda: {"gas_no_enabled": True}, wdb, k)          # the NO side is retired by default; switched back on to test the rule
     k.open = [mk(3.78, .60, .64), mk(3.80, .30, .34)]
     noon18 = et(2026, 11, 18, 12)
     r = gw.scan(noon18)
@@ -106,6 +106,10 @@ def main():
     check("after 6 p.m. Eastern the board still updates but nothing is bought", r2["rows"] == 4 and r2["picks"] == 0 and "outside buying hours" in gw2.state["note"], (r2, gw2.state["note"]))
     gw3 = GW.GasWatch(lambda: {"gas_enabled": False}, WarehouseDB(Path(tempfile.mkdtemp()) / "w3.db"), k)
     check("switched off -> no buys", gw3.scan(noon18)["picks"] == 0)
+    db4 = WarehouseDB(Path(tempfile.mkdtemp()) / "w4.db")
+    GW.GasWatch(lambda: {}, db4, k).scan(noon18)
+    sides = {x["side"] for x in db4.query("SELECT side FROM gas_picks")}
+    check("NO side retired (2 Dec): by default only YES is bought", "no" not in sides and sides <= {"yes"}, sides)
 
     # settlement
     check("nothing settles before the contract closes", gw.settle(noon18 + 3600) == 0)

@@ -109,6 +109,8 @@ class GasWatch:
             if not in_hours or not self.opt("gas_enabled", True):
                 continue
             for side, edge, price, fair, flat in (("yes", ye, ya, p, p0), ("no", ne, na, 1 - p, 1 - p0)):
+                if side == "no" and not self.opt("gas_no_enabled", False):       # NO side retired 2 Dec 2026: 25 settled, -$5.12, t -1.99
+                    continue
                 if edge is not None and edge >= min_edge and PRICE_LO <= price <= PRICE_HI:
                     cur = self.db.execute(
                         "INSERT OR IGNORE INTO gas_picks(ts, ticker, day, close_ts, strike, side, fair, fair_flat, base, price, fee, edge) "
