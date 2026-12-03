@@ -446,7 +446,7 @@ def create_app(cfg: Config | None = None, db: DB | None = None, start_engine: bo
                                 pass
                     if isinstance(sm.get("overrides"), dict):      # per-category depth, e.g. {"Sports": {"series_per_category": 40}}
                         ovs = {}
-                        for cat, ov in list(sm["overrides"].items())[:20]:
+                        for cat, ov in list(sm["overrides"].items())[:60]:
                             if not isinstance(ov, dict):
                                 continue
                             o2 = {}

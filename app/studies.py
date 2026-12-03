@@ -64,6 +64,7 @@ def _stat(groups: dict) -> dict:
 
 
 SIDE_HOURS = (24, 12, 6, 4, 3, 1)
+CAT_HOURS = (24, 6)
 
 
 def sides(conn, flt: dict | None = None) -> dict:
@@ -80,9 +81,10 @@ def sides(conn, flt: dict | None = None) -> dict:
         return {"markets": 0, "note": "no settled markets in scope"}
     mid = (span["a"] + span["b"]) / 2
     rows, by_series = [], []
+    gc: dict = {}
     for h in SIDE_HOURS:
         sql = f"""
-        SELECT COALESCE(m.event_ticker, m.ticker) ev, m.series_ticker ser, m.result res, m.close_ts ct, c.bid_c bid, c.ask_c ask,
+        SELECT COALESCE(m.event_ticker, m.ticker) ev, m.series_ticker ser, m.category cat, m.result res, m.close_ts ct, c.bid_c bid, c.ask_c ask,
                COALESCE(s.fee_multiplier, 1) mult
         FROM wh_markets m LEFT JOIN wh_series s ON s.series_ticker = m.series_ticker
         JOIN (SELECT COALESCE(event_ticker, ticker) ev2, MAX(close_ts) end_ts FROM wh_markets WHERE result IN ('yes','no')
@@ -107,6 +109,11 @@ def sides(conn, flt: dict | None = None) -> dict:
                 x[0] += 1
                 x[1] += won
                 x[2] += price
+                if h in CAT_HOURS:                                                # by category: where are long shots / favourites mispriced?
+                    for kk in (("all", b), (0 if r["ct"] < mid else 1, b)):
+                        e = gc.setdefault((r["cat"] or "?", h, side) + kk, {}).setdefault(r["ev"], [0.0, 0.0])
+                        e[0] += 1
+                        e[1] += ret
                 if 0.10 <= price < 0.70:                                          # the band where the props test made its money
                     e = gs.setdefault((r["ser"], side), {}).setdefault(r["ev"], [0.0, 0.0])
                     e[0] += 1
@@ -120,7 +127,13 @@ def sides(conn, flt: dict | None = None) -> dict:
                          "second_half": _stat(g.get((side, b, 1), {}))})
         for (ser, side), ev in sorted(gs.items()):
             by_series.append({"hours_before": h, "series": ser, "side": side, "band": "10-69c", **_stat(ev)})
-    return {"markets": span["n"], "from": span["a"], "to": span["b"], "split_at": mid, "rows": rows, "by_series": by_series,
+    by_category = []
+    for (cat, h, side, half, b) in sorted(k for k in gc if k[3] == "all"):
+        a = _stat(gc[(cat, h, side, "all", b)])
+        if a["n"] >= 30:
+            by_category.append({"category": cat, "hours_before": h, "side": side, "bucket": f"{b * 10 if b else 1}-{b * 10 + 9}c", "all": a,
+                                "first_half": _stat(gc.get((cat, h, side, 0, b), {})), "second_half": _stat(gc.get((cat, h, side, 1, b), {}))})
+    return {"markets": span["n"], "from": span["a"], "to": span["b"], "split_at": mid, "rows": rows, "by_series": by_series, "by_category": by_category,
             "max_spread_c": round(100 * LATE_MAX_SPREAD)}
 
 
@@ -344,7 +357,7 @@ def baskets(conn, flt: dict | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- scalp --
-EXTRA = ("scalp", "hourly", "goldfv", "gasfv", "newmkt", "newflow", "wxlock", "rainlock", "sides")                  # run only when asked for: it applies to short contracts (15 minutes and the like)
+EXTRA = ("scalp", "hourly", "goldfv", "gasfv", "newmkt", "newflow", "wxlock", "rainlock", "sides", "tsa", "cpi", "mentionbase", "fvcal")                  # run only when asked for: it applies to short contracts (15 minutes and the like)
 SCALP_ENTRY_MIN = (2, 5, 10)         # minutes after the contract opens
 SCALP_STOPS = (None, 0.25, 0.50)     # sell if the price falls this fraction below what was paid; None = no stop
 SCALP_TARGETS = (0.05, 0.10, 0.20, 0.35, 0.60, None)   # take profit at +x%; None = hold to the end
@@ -1345,7 +1358,14 @@ def rainlock(conn, flt: dict | None = None, session=None, fetch=None) -> dict:
             "readings_wrong_examples": wrong}
 
 
-RUN = {"longshot": longshot, "calib": calib, "late": late, "baskets": baskets, "scalp": scalp, "hourly": hourly, "goldfv": goldfv, "gasfv": gasfv, "newmkt": newmkt, "newflow": newflow, "wxlock": wxlock, "rainlock": rainlock, "sides": sides}
+def _s2():
+    from . import studies2
+    return studies2
+
+
+RUN = {"longshot": longshot, "calib": calib, "late": late, "baskets": baskets, "scalp": scalp, "hourly": hourly, "goldfv": goldfv, "gasfv": gasfv, "newmkt": newmkt, "newflow": newflow, "wxlock": wxlock, "rainlock": rainlock, "sides": sides,
+       "tsa": lambda c, f: _s2().tsa(c, f), "cpi": lambda c, f: _s2().cpi(c, f), "mentionbase": lambda c, f: _s2().mentionbase(c, f),
+       "fvcal": lambda c, f: _s2().fvcal(c, f)}
 
 
 class Studies:
