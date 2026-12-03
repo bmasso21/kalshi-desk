@@ -191,6 +191,20 @@ class WarehouseDB:
         c = getattr(self, "_counts", None)
         if c and time.time() - c[0] < 60:
             return c[1]
+        if c:                                   # stale: answer with the last counts now, recount in the background (3.37.1:
+            if not getattr(self, "_counting", False):   # a full count of the candles took ~1.5 s and held up the page)
+                self._counting = True
+                threading.Thread(target=self._recount, daemon=True, name="wh-counts").start()
+            return c[1]
+        return self._recount()
+
+    def _recount(self) -> dict:
+        try:
+            return self._count_now()
+        finally:
+            self._counting = False
+
+    def _count_now(self) -> dict:
         q = lambda s: self.query(s)[0]["n"]
         out = {"series": q("SELECT COUNT(*) n FROM wh_series"),
                "markets": q("SELECT COUNT(*) n FROM wh_markets"),

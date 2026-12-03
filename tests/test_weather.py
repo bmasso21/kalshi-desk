@@ -401,7 +401,7 @@ def main():
     tok = c.get("/api/session").json()["token"]
     check("the parked weather model is unwired: its pages are gone (3.37.0)", c.get("/api/weather").status_code == 404
           and c.get("/api/weather/board?days=2").status_code == 404 and not hasattr(app.state.engine, "weather"))
-    check("version 3.37.0", c.get("/api/session").status_code == 200 and __import__("app").__version__ == "3.37.0")
+    check("version 3.37.1", c.get("/api/session").status_code == 200 and __import__("app").__version__ == "3.37.1")
     tr = {t["key"]: t for t in c.get("/api/trackers").json()["trackers"]}
     check("API /api/trackers: one line per running paper tracker; removed ones (props, games decided, gold) are gone",
           set(tr) == {"sports", "fed", "gas", "mentions", "poly", "arb", "flow", "rain", "favorites", "rfq"} and tr["gas"]["on"] is True

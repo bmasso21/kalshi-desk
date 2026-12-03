@@ -103,6 +103,16 @@ def main():
     t0 = _t.time()
     r = c.get("/api/scoreboard", headers=HD)
     check("page reads do not wait behind a busy writer (separate read connection, WAL)", r.status_code == 200 and _t.time() - t0 < 1.0, round(_t.time() - t0, 2))
+    a0 = wdb.counts()
+    wdb._counts = (_t.time() - 120, {**a0, "markets": -1})
+    t0 = _t.time()
+    stale = wdb.counts()
+    for _ in range(40):
+        if not getattr(wdb, "_counting", False):
+            break
+        _t.sleep(0.05)
+    check("warehouse counts: a stale count is answered at once and recounted in the background", stale["markets"] == -1
+          and _t.time() - t0 < 2.5 and wdb.counts()["markets"] == a0["markets"], (stale["markets"], wdb.counts()["markets"]))
     print(f"\n{len(OK)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)
 
